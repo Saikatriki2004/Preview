@@ -1,48 +1,612 @@
+"use client";
+
+import { useMemo, useState } from "react";
+
+type OCRResult = {
+  text: string;
+  wordCount: number;
+  method: string;
+  pageCount: number;
+};
+
+type GeneratedSection = {
+  name: string;
+  order: number;
+};
+
+type Question = {
+  id: string;
+  text: string;
+  options: string[];
+  correctAnswer: string;
+  sectionName: string;
+  sectionOrder: number;
+};
+
+type TestResult = {
+  scorePercent: number;
+  totalQuestions: number;
+  correctCount: number;
+  perSection: Array<{
+    sectionName: string;
+    sectionOrder: number;
+    correctCount: number;
+    totalQuestions: number;
+    scorePercent: number;
+  }>;
+  timeTakenMinutes: number;
+};
+
+const SECTION_COUNTS = [
+  { order: 1, count: 25 },
+  { order: 2, count: 50 },
+  { order: 3, count: 25 },
+];
+
+const SAMPLE_TEXT =
+  "This syllabus covers communication fundamentals, computational thinking, data structures, and applied systems. Topics include language usage, grammar, reading comprehension, algorithms, complexity analysis, networks, operating systems, and security fundamentals.";
+
+const SECTION_SEEDS = [
+  "Language & Communication",
+  "Domain Specific Knowledge",
+  "General Test",
+];
+
+const buildSectionName = (order: number, seed: string) => {
+  const roman = ["I", "II", "III"][order - 1] ?? `${order}`;
+  return `Section ${roman}: ${seed}`;
+};
+
+const buildQuestionsForSection = (
+  section: GeneratedSection,
+  count: number,
+  offset: number,
+): Question[] => {
+  return Array.from({ length: count }, (_, index) => {
+    const questionNumber = offset + index + 1;
+    const options = [
+      "Option A",
+      "Option B",
+      "Option C",
+      "Option D",
+    ];
+    return {
+      id: `q-${section.order}-${questionNumber}`,
+      text: `Question ${questionNumber}: Which statement best matches ${section.name}?`,
+      options,
+      correctAnswer: options[0],
+      sectionName: section.name,
+      sectionOrder: section.order,
+    };
+  });
+};
+
+const generateMockQuestions = (sections: GeneratedSection[]) => {
+  let offset = 0;
+  return sections.flatMap((section, index) => {
+    const count = SECTION_COUNTS[index]?.count ?? 0;
+    const questions = buildQuestionsForSection(section, count, offset);
+    offset += count;
+    return questions;
+  });
+};
+
+const getScoreBadgeClass = (score: number) => {
+  if (score >= 70) {
+    return "bg-emerald-500/15 text-emerald-700 border-emerald-500/30";
+  }
+  if (score >= 40) {
+    return "bg-amber-500/15 text-amber-700 border-amber-500/30";
+  }
+  return "bg-rose-500/15 text-rose-700 border-rose-500/30";
+};
+
 export default function Home() {
+  const [activeTab, setActiveTab] = useState<"upload" | "tests">("upload");
+  const [uploadedFile, setUploadedFile] = useState<File | null>(null);
+  const [ocrResult, setOcrResult] = useState<OCRResult | null>(null);
+  const [ocrProcessing, setOcrProcessing] = useState(false);
+  const [showOcrText, setShowOcrText] = useState(false);
+  const [cbtTestName, setCbtTestName] = useState("");
+  const [cbtGenerating, setCbtGenerating] = useState(false);
+  const [sections, setSections] = useState<GeneratedSection[]>([]);
+  const [questions, setQuestions] = useState<Question[]>([]);
+  const [candidateName, setCandidateName] = useState("");
+  const [isTestStarted, setIsTestStarted] = useState(false);
+  const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0);
+  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [testResult, setTestResult] = useState<TestResult | null>(null);
+
+  const totalQuestions = questions.length;
+  const answeredCount = Object.keys(answers).length;
+
+  const handleFileChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] ?? null;
+    setUploadedFile(file);
+    setOcrResult(null);
+    setShowOcrText(false);
+  };
+
+  const handleRunOCR = () => {
+    if (!uploadedFile) return;
+    setOcrProcessing(true);
+    setTimeout(() => {
+      setOcrResult({
+        text: SAMPLE_TEXT,
+        wordCount: SAMPLE_TEXT.split(" ").length,
+        method: "pdfplumber + pytesseract",
+        pageCount: 3,
+      });
+      setOcrProcessing(false);
+    }, 900);
+  };
+
+  const handleGenerateCBT = () => {
+    if (!ocrResult || !cbtTestName.trim()) return;
+    setCbtGenerating(true);
+    setTimeout(() => {
+      const generatedSections = SECTION_SEEDS.map((seed, index) => ({
+        name: buildSectionName(index + 1, seed),
+        order: index + 1,
+      }));
+      const generatedQuestions = generateMockQuestions(generatedSections);
+      setSections(generatedSections);
+      setQuestions(generatedQuestions);
+      setActiveTab("tests");
+      setCbtGenerating(false);
+    }, 1200);
+  };
+
+  const handleStartTest = () => {
+    if (!candidateName.trim() || questions.length === 0) return;
+    setIsTestStarted(true);
+    setCurrentQuestionIndex(0);
+    setAnswers({});
+    setTestResult(null);
+  };
+
+  const handleSelectAnswer = (questionId: string, option: string) => {
+    setAnswers((prev) => ({ ...prev, [questionId]: option }));
+  };
+
+  const handleSubmitTest = () => {
+    const correctCount = questions.filter(
+      (question) => answers[question.id] === question.correctAnswer,
+    ).length;
+    const scorePercent = totalQuestions
+      ? Math.round((correctCount / totalQuestions) * 100)
+      : 0;
+    const perSection = sections.map((section) => {
+      const sectionQuestions = questions.filter(
+        (question) => question.sectionOrder === section.order,
+      );
+      const sectionCorrect = sectionQuestions.filter(
+        (question) => answers[question.id] === question.correctAnswer,
+      ).length;
+      const sectionScore = sectionQuestions.length
+        ? Math.round((sectionCorrect / sectionQuestions.length) * 100)
+        : 0;
+      return {
+        sectionName: section.name,
+        sectionOrder: section.order,
+        correctCount: sectionCorrect,
+        totalQuestions: sectionQuestions.length,
+        scorePercent: sectionScore,
+      };
+    });
+    setTestResult({
+      scorePercent,
+      totalQuestions,
+      correctCount,
+      perSection,
+      timeTakenMinutes: 0,
+    });
+    setIsTestStarted(false);
+  };
+
+  const currentQuestion = questions[currentQuestionIndex];
+
+  const sectionBadges = useMemo(() => {
+    return sections.map((section) => (
+      <span
+        key={section.order}
+        className="rounded-full bg-gradient-to-r from-purple-600 to-pink-500 px-3 py-1 text-xs font-semibold text-white"
+      >
+        {section.name}
+      </span>
+    ));
+  }, [sections]);
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex w-full max-w-3xl flex-col items-center justify-center gap-8 py-32 px-16 bg-white dark:bg-black">
-        <svg
-          viewBox="0 0 69 26"
-          fill="none"
-          xmlns="http://www.w3.org/2000/svg"
-          className="fill-black dark:fill-white"
-        >
-          <path d="M13.7917 24.3604C12.4622 25.3549 10.7895 25.8884 8.82032 25.8884C6.66971 25.8884 4.87412 25.3543 3.47587 24.3604H13.7917Z"></path>
-          <path d="M27.8204 24.3604C26.802 25.2894 25.534 25.8884 24.1756 25.8884C22.4188 25.8884 21.02 25.339 20.108 24.3604H27.8204Z"></path>
-          <path d="M44.5726 24.3604C43.0194 25.3511 41.0762 25.8884 38.8367 25.8884C36.5972 25.8884 34.6541 25.3511 33.1008 24.3604H44.5726Z"></path>
-          <path d="M6.10452 21.7838C6.64469 22.5408 7.32257 23.0964 8.12748 23.4234H2.40008C1.94592 22.9414 1.55318 22.3936 1.22435 21.7838H6.10452Z"></path>
-          <path d="M15.9753 21.7838C15.6457 22.3936 15.2602 22.9415 14.8213 23.4234H11.8608C12.7015 23.0973 13.4264 22.543 14.0227 21.7838H15.9753Z"></path>
-          <path d="M23.2016 21.7838C23.3205 22.5267 23.6272 23.0906 24.0875 23.4234H19.4507C19.2008 22.9377 19.0348 22.3887 18.9611 21.7838H23.2016Z"></path>
-          <path d="M29.6415 21.7838C29.3929 22.3649 29.0672 22.9198 28.6798 23.4234H26.2913C26.809 23.0921 27.2884 22.5303 27.6965 21.7838H29.6415Z"></path>
-          <path d="M34.7756 21.7838C35.1876 22.498 35.7076 23.0447 36.3327 23.4234H31.8901C31.3725 22.9406 30.9182 22.3925 30.5327 21.7838H34.7756Z"></path>
-          <path d="M47.1403 21.7838C46.7548 22.3925 46.3005 22.9406 45.7829 23.4234H41.3477C41.9765 23.0447 42.5011 22.4979 42.9178 21.7838H47.1403Z"></path>
-          <path d="M4.97293 19.2072C5.1237 19.8073 5.31836 20.3552 5.55486 20.8468H0.788749C0.585257 20.3346 0.420002 19.7875 0.293988 19.2072H4.97293Z"></path>
-          <path d="M16.9458 19.2072C16.8042 19.7876 16.6278 20.3347 16.4179 20.8468H14.6376C14.9063 20.3562 15.1356 19.8083 15.3244 19.2072H16.9458Z"></path>
-          <path d="M23.146 20.8468H18.9172V19.2072H23.146V20.8468Z"></path>
-          <path d="M33.879 19.2072C33.9937 19.8097 34.1454 20.3562 34.3337 20.8468H30.0171C30.0067 20.8251 29.9961 20.8035 29.9859 20.7817C29.9802 20.8034 29.9741 20.8251 29.9682 20.8468H28.1326C28.3289 20.3505 28.4984 19.8012 28.6354 19.2072H33.879Z"></path>
-          <path d="M48.2582 19.2072C48.1017 19.7867 47.8998 20.3339 47.6561 20.8468H43.3651C43.5558 20.3562 43.71 19.8097 43.8264 19.2072H48.2582Z"></path>
-          <path d="M4.61127 16.6306C4.63883 17.207 4.69545 17.7543 4.78 18.2703H0.128844C0.056725 17.7466 0.0134713 17.1997 0 16.6306H4.61127Z"></path>
-          <path d="M17.2781 17.2464C17.2423 17.5969 17.1958 17.9383 17.1392 18.2703H15.5758C15.6704 17.8506 15.7479 17.4096 15.8073 16.9484L17.2781 17.2464Z"></path>
-          <path d="M23.146 18.2703H18.9172V16.6306H23.146V18.2703Z"></path>
-          <path d="M33.6225 16.6306C33.6374 17.2111 33.6755 17.7576 33.7361 18.2703H28.8183C28.902 17.7493 28.9618 17.2012 28.9946 16.6306H33.6225Z"></path>
-          <path d="M48.643 16.6306C48.6191 17.199 48.5595 17.7459 48.4664 18.2703H43.9719C44.0335 17.7576 44.072 17.211 44.0873 16.6306H48.643Z"></path>
-          <path d="M23.146 6.89115H28.9193V8.56739H23.146V15.6937H18.9172V8.56739H15.8592L16.4324 14.49L14.9983 14.6762C14.0055 9.75933 13.1963 8.00865 9.8132 7.85966C6.45181 7.85968 4.61542 10.5441 4.592 15.6937H0.00268892C0.175472 9.48821 3.32011 6.14613 8.93079 6.14613C9.77653 6.14614 10.7326 6.25781 11.8725 6.51853C13.152 6.78855 14.2702 6.89115 15.697 6.89115C19.7286 6.89112 21.3074 4.20914 22.0796 0H23.146V6.89115Z"></path>
-          <path d="M38.8367 6.14613C44.6383 6.14616 48.4971 9.86614 48.6497 15.6937H44.092C44.0101 10.6034 42.1785 7.97132 38.8367 7.97128C35.5308 7.97128 33.6998 10.6034 33.618 15.6937H29.0235C29.1761 9.86611 33.0351 6.14613 38.8367 6.14613Z"></path>
-          <path
-            fillRule="evenodd"
-            clipRule="evenodd"
-            d="M58.5142 19.14C59.5559 19.14 60.9024 19.5091 60.9532 22.5701H58.3236C57.7138 22.5701 57.3201 22.734 57.3709 23.3763C57.5233 25.2074 57.9934 25.385 58.6413 25.385C59.3145 25.385 59.937 25.18 60.2545 23.9229C60.28 23.8546 60.4706 23.8545 60.5468 23.8545C60.6103 23.8545 60.8389 23.8546 60.8135 23.9229C60.4197 25.6993 59.6702 26 58.6413 26C57.5996 26 55.9862 25.631 55.9862 22.5701C55.9862 19.4954 57.536 19.14 58.5142 19.14ZM58.5142 19.5773C57.9044 19.5773 57.4217 19.9736 57.3455 22.0917H59.5813C59.5051 19.9737 59.1367 19.5773 58.5142 19.5773Z"
-          ></path>
-          <path d="M63.258 19.2631C63.3215 19.2631 63.3342 19.4543 63.3342 19.509C63.3342 19.55 63.3216 19.7276 63.258 19.7276C62.6737 19.7276 62.7118 20.083 62.8262 20.5066C62.9913 21.1899 63.5121 22.9663 63.6137 23.4309C63.6391 23.5676 63.7662 23.5539 63.817 23.4309L65.0238 20.1786C65.0365 20.124 65.1763 20.124 65.2525 20.124C65.3287 20.124 65.4685 20.124 65.4939 20.1786L66.6625 23.4309C66.7006 23.5539 66.8404 23.5539 66.8658 23.4309L67.6661 20.5203C67.7931 20.083 67.8186 19.7276 67.2342 19.7276C67.1834 19.7276 67.1707 19.5773 67.1707 19.509C67.1707 19.427 67.1834 19.2631 67.2342 19.2631H68.9238C68.9746 19.2631 69 19.427 69 19.509C69 19.5773 68.9746 19.7276 68.9238 19.7276C68.3903 19.7276 68.2378 20.1239 68.1235 20.5339C67.9965 20.9438 66.5613 25.8484 66.5482 25.9043C66.5228 25.959 66.4339 25.959 66.3704 25.959C66.3069 25.959 66.2179 25.9317 66.2052 25.9043C66.1036 25.426 65.0619 22.6247 64.9222 22.1054C64.9095 21.9824 64.7443 21.9824 64.7062 22.1191C64.6554 22.2286 63.3347 25.8485 63.3216 25.9043C63.3089 25.959 63.2326 25.959 63.1564 25.959C63.0802 25.959 63.004 25.959 62.9786 25.9043L61.4033 20.5339C61.2763 20.0693 61.1111 19.7276 60.5649 19.7276C60.5268 19.7276 60.5014 19.591 60.5014 19.509C60.5014 19.4133 60.5268 19.2631 60.5649 19.2631H63.258Z"></path>
-          <path d="M53.2441 19.1264C54.0064 19.1264 55.2766 19.3724 55.2766 21.2718V24.5105C55.2766 24.9204 55.3275 25.3167 55.8991 25.3167C55.9499 25.3167 55.9627 25.4807 55.9627 25.549C55.9627 25.631 55.9499 25.795 55.8991 25.795H53.2823C53.2441 25.795 53.2187 25.6584 53.2187 25.5627C53.2187 25.4671 53.2314 25.3167 53.2823 25.3167C53.8666 25.3167 53.892 24.9204 53.892 24.5105V21.5178C53.892 19.9053 53.4347 19.8507 53.0536 19.8507C52.4184 19.8507 52.2024 20.3699 52.0119 20.7525V24.5105C52.0119 24.9341 52.0627 25.3167 52.6598 25.3167C52.7106 25.3167 52.7233 25.508 52.7233 25.549C52.7233 25.6037 52.6979 25.795 52.6598 25.795H49.8777C49.8269 25.795 49.8015 25.6583 49.8015 25.549C49.8015 25.4671 49.8269 25.3168 49.8777 25.3167C50.6526 25.3167 50.7034 24.9068 50.7034 24.5105V20.5476C50.7034 20.0693 50.5764 19.7413 49.8777 19.7413C49.8269 19.7413 49.8015 19.6047 49.8015 19.4954C49.8015 19.3861 49.8269 19.2631 49.8777 19.2631H51.6308C51.8213 19.2631 51.9611 19.3314 51.9992 19.673C52.0119 19.7687 52.0754 19.796 52.1389 19.7276C52.3422 19.4817 52.6598 19.1264 53.2441 19.1264Z"></path>
-          <path d="M48.0394 25.9621H46.8V24.629H48.0394V25.9621Z"></path>
-        </svg>
-        <div className="flex flex-col items-center text-center">
-          <h1 className="max-w-xs text-2xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            Ready for your first task
+    <div className="min-h-screen bg-slate-950 text-white">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-6 focus:top-6 focus:z-50 focus:rounded-full focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-slate-900"
+      >
+        Skip to main content
+      </a>
+      <main
+        id="main-content"
+        className="mx-auto flex max-w-6xl flex-col gap-8 px-6 py-10"
+      >
+        <header className="flex flex-col gap-2">
+          <p className="text-sm uppercase tracking-[0.3em] text-slate-400">
+            CBT Portal
+          </p>
+          <h1 className="text-3xl font-semibold">
+            AI-powered Computer Based Test Portal
           </h1>
+          <p className="text-slate-300">
+            Upload a PDF syllabus, extract text with OCR, and generate a 100
+            question test with sectioned breakdowns.
+          </p>
+        </header>
+
+        <div className="flex flex-wrap gap-2" role="tablist">
+          <button
+            type="button"
+            onClick={() => setActiveTab("upload")}
+            aria-pressed={activeTab === "upload"}
+            className={`rounded-full px-4 py-2 text-sm font-medium ${
+              activeTab === "upload"
+                ? "bg-white text-slate-900"
+                : "bg-slate-800 text-slate-200"
+            }`}
+          >
+            Upload & Generate
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("tests")}
+            aria-pressed={activeTab === "tests"}
+            className={`rounded-full px-4 py-2 text-sm font-medium ${
+              activeTab === "tests"
+                ? "bg-white text-slate-900"
+                : "bg-slate-800 text-slate-200"
+            }`}
+          >
+            Tests
+          </button>
         </div>
+
+        {activeTab === "upload" && (
+          <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
+            <div className="rounded-3xl bg-slate-900/70 p-6 shadow-lg shadow-black/20">
+              <h2 className="text-xl font-semibold">Upload PDF syllabus</h2>
+              <p className="mt-2 text-sm text-slate-400">
+                Drag & drop or select a PDF to extract text with OCR.
+              </p>
+              <div className="mt-6 flex flex-col gap-4 rounded-2xl border border-dashed border-slate-700 p-6">
+                <label htmlFor="pdf-upload" className="text-xs text-slate-400">
+                  Select a PDF file for OCR
+                </label>
+                <input
+                  id="pdf-upload"
+                  type="file"
+                  accept="application/pdf"
+                  onChange={handleFileChange}
+                  className="text-sm text-slate-300"
+                />
+                {uploadedFile && (
+                  <div className="rounded-xl bg-slate-800/60 px-4 py-3 text-sm">
+                    {uploadedFile.name}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={handleRunOCR}
+                  disabled={!uploadedFile || ocrProcessing}
+                  aria-busy={ocrProcessing}
+                  className="w-full rounded-xl bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:bg-slate-700"
+                >
+                  {ocrProcessing ? "Processing OCR..." : "Run OCR Extraction"}
+                </button>
+                {ocrResult && (
+                  <div className="rounded-2xl border border-slate-700 bg-slate-900 p-4 text-sm text-slate-200">
+                    <div className="flex flex-wrap gap-4 text-xs text-slate-400">
+                      <span>Method: {ocrResult.method}</span>
+                      <span>Pages: {ocrResult.pageCount}</span>
+                      <span>Words: {ocrResult.wordCount}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowOcrText((prev) => !prev)}
+                      aria-expanded={showOcrText}
+                      className="mt-3 text-xs font-semibold text-indigo-300"
+                    >
+                      {showOcrText ? "Hide Extracted Text" : "Show Extracted Text"}
+                    </button>
+                    {showOcrText && (
+                      <p className="mt-3 max-h-48 overflow-y-auto rounded-xl bg-slate-950/60 p-3 text-xs leading-relaxed text-slate-300">
+                        {ocrResult.text}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="rounded-3xl bg-slate-900/70 p-6 shadow-lg shadow-black/20">
+              <h2 className="text-xl font-semibold">Generate CBT test</h2>
+              <p className="mt-2 text-sm text-slate-400">
+                Generate exactly 100 questions in three sections (25 + 50 + 25).
+              </p>
+              <div className="mt-6 flex flex-col gap-4">
+                <label
+                  className="text-sm font-medium text-slate-200"
+                  htmlFor="test-name"
+                >
+                  Test name
+                </label>
+                <input
+                  id="test-name"
+                  type="text"
+                  value={cbtTestName}
+                  onChange={(event) => setCbtTestName(event.target.value)}
+                  placeholder="Enter test name"
+                  className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
+                />
+                <button
+                  type="button"
+                  onClick={handleGenerateCBT}
+                  disabled={!ocrResult || !cbtTestName.trim() || cbtGenerating}
+                  className="w-full rounded-xl bg-emerald-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-slate-700"
+                >
+                  {cbtGenerating
+                    ? "Generating 100 Questions..."
+                    : "Generate CBT (100 Questions)"}
+                </button>
+                <div className="rounded-2xl border border-slate-700 bg-slate-900 p-4 text-xs text-slate-400">
+                  <p className="font-semibold text-slate-200">
+                    Generation steps
+                  </p>
+                  <ol className="mt-2 list-decimal space-y-1 pl-5">
+                    <li>Analyze OCR text and auto-generate 3 section titles.</li>
+                    <li>Generate 100 MCQs across the three sections.</li>
+                    <li>Save questions with section metadata.</li>
+                  </ol>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "tests" && (
+          <div className="grid gap-6">
+            {questions.length === 0 && (
+              <div className="rounded-3xl border border-dashed border-slate-700 bg-slate-900/60 p-10 text-center text-slate-400">
+                No tests available at moment
+              </div>
+            )}
+
+            {questions.length > 0 && (
+              <div className="rounded-3xl bg-slate-900/70 p-6 shadow-lg shadow-black/20">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-2xl font-semibold">{cbtTestName}</h2>
+                    <p className="text-sm text-slate-400">
+                      Duration: 200 minutes · 100 questions
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">{sectionBadges}</div>
+                </div>
+                <div className="mt-6 grid gap-4 md:grid-cols-[2fr_1fr]">
+                  <div className="rounded-2xl border border-slate-700 bg-slate-950/60 p-4">
+                    <label
+                      htmlFor="candidate-name"
+                      className="text-sm font-semibold"
+                    >
+                      Candidate name
+                    </label>
+                    <input
+                      id="candidate-name"
+                      type="text"
+                      value={candidateName}
+                      onChange={(event) => setCandidateName(event.target.value)}
+                      placeholder="Enter your full name"
+                      className="mt-3 w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-sm text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleStartTest}
+                      disabled={!candidateName.trim()}
+                      className="mt-4 w-full rounded-xl bg-indigo-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-indigo-400 disabled:cursor-not-allowed disabled:bg-slate-700"
+                    >
+                      Start Test
+                    </button>
+                  </div>
+                  <div className="rounded-2xl border border-slate-700 bg-slate-950/60 p-4 text-sm text-slate-300">
+                    <p className="font-semibold text-white">Test overview</p>
+                    <ul className="mt-2 space-y-2 text-xs">
+                      <li>100 MCQs, 4 options each.</li>
+                      <li>Section split: 25 / 50 / 25.</li>
+                      <li>Timer: 200 minutes.</li>
+                      <li>Section badges show AI-generated topics.</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {isTestStarted && currentQuestion && (
+              <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
+                <div className="rounded-3xl bg-slate-900/70 p-6 shadow-lg shadow-black/20">
+                  <div className="flex items-center justify-between text-sm text-slate-400">
+                    <span>
+                      Question {currentQuestionIndex + 1} of {totalQuestions}
+                    </span>
+                    <span className="rounded-full bg-slate-800 px-3 py-1 text-xs text-slate-200">
+                      200:00 remaining
+                    </span>
+                  </div>
+                  <div className="mt-4 inline-flex rounded-full bg-gradient-to-r from-purple-600 to-pink-500 px-3 py-1 text-xs font-semibold text-white">
+                    {currentQuestion.sectionName}
+                  </div>
+                  <h3 className="mt-4 text-lg font-semibold">
+                    {currentQuestion.text}
+                  </h3>
+                  <div className="mt-6 grid gap-3" role="radiogroup">
+                    {currentQuestion.options.map((option) => {
+                      const selected = answers[currentQuestion.id] === option;
+                      return (
+                        <button
+                          key={option}
+                          type="button"
+                          onClick={() =>
+                            handleSelectAnswer(currentQuestion.id, option)
+                          }
+                          aria-pressed={selected}
+                          className={`rounded-xl border px-4 py-3 text-left text-sm transition ${
+                            selected
+                              ? "border-indigo-400 bg-indigo-500/20 text-white"
+                              : "border-slate-700 bg-slate-950/60 text-slate-200 hover:border-slate-500"
+                          }`}
+                        >
+                          {option}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="mt-6 flex items-center justify-between">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCurrentQuestionIndex((prev) =>
+                          Math.max(prev - 1, 0),
+                        )
+                      }
+                      disabled={currentQuestionIndex === 0}
+                      className="rounded-xl border border-slate-700 px-4 py-2 text-sm text-slate-200 disabled:opacity-50"
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCurrentQuestionIndex((prev) =>
+                          Math.min(prev + 1, totalQuestions - 1),
+                        )
+                      }
+                      disabled={currentQuestionIndex === totalQuestions - 1}
+                      className="rounded-xl border border-slate-700 px-4 py-2 text-sm text-slate-200 disabled:opacity-50"
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+                <div className="rounded-3xl bg-slate-900/70 p-6 shadow-lg shadow-black/20">
+                  <div className="flex items-center justify-between text-sm text-slate-400">
+                    <span>Progress</span>
+                    <span>{answeredCount} answered</span>
+                  </div>
+                  <div
+                    className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-800"
+                    role="progressbar"
+                    aria-valuenow={answeredCount}
+                    aria-valuemin={0}
+                    aria-valuemax={totalQuestions}
+                  >
+                    <div
+                      className="h-full bg-emerald-500"
+                      style={{
+                        width: `${totalQuestions ? (answeredCount / totalQuestions) * 100 : 0}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="mt-6 grid grid-cols-5 gap-2 text-xs">
+                    {questions.map((question, index) => {
+                      const hasAnswer = Boolean(answers[question.id]);
+                      return (
+                        <button
+                          key={question.id}
+                          type="button"
+                          onClick={() => setCurrentQuestionIndex(index)}
+                          aria-label={`Go to question ${index + 1}`}
+                          className={`rounded-lg px-2 py-2 text-center ${
+                            index === currentQuestionIndex
+                              ? "bg-indigo-500 text-white"
+                              : hasAnswer
+                                ? "bg-emerald-500/20 text-emerald-200"
+                                : "bg-slate-800 text-slate-400"
+                          }`}
+                        >
+                          {index + 1}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleSubmitTest}
+                    className="mt-6 w-full rounded-xl bg-rose-500 px-4 py-2 text-sm font-semibold text-white transition hover:bg-rose-400"
+                  >
+                    Submit Test
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {testResult && (
+              <div className="rounded-3xl bg-slate-900/70 p-6 shadow-lg shadow-black/20">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <p className="text-sm text-slate-400">Overall score</p>
+                    <h3 className="text-3xl font-semibold">
+                      {testResult.scorePercent}%
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      {testResult.correctCount} / {testResult.totalQuestions}{" "}
+                      correct
+                    </p>
+                  </div>
+                  <span
+                    className={`rounded-full border px-4 py-2 text-xs font-semibold ${getScoreBadgeClass(
+                      testResult.scorePercent,
+                    )}`}
+                  >
+                    {testResult.scorePercent >= 70
+                      ? "Excellent"
+                      : testResult.scorePercent >= 40
+                        ? "Good"
+                        : "Needs Improvement"}
+                  </span>
+                </div>
+                <div className="mt-6">
+                  <h4 className="text-lg font-semibold">Section breakdown</h4>
+                  <div className="mt-4 grid gap-3">
+                    {testResult.perSection.map((section) => (
+                      <div
+                        key={section.sectionOrder}
+                        className="rounded-2xl border border-slate-700 bg-slate-950/60 p-4"
+                      >
+                        <div className="flex items-center justify-between text-sm">
+                          <span className="font-semibold text-white">
+                            {section.sectionName}
+                          </span>
+                          <span
+                            className={`rounded-full border px-3 py-1 text-xs font-semibold ${getScoreBadgeClass(
+                              section.scorePercent,
+                            )}`}
+                          >
+                            {section.scorePercent}%
+                          </span>
+                        </div>
+                        <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                          <div
+                            className="h-full bg-emerald-500"
+                            style={{
+                              width: `${section.scorePercent}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </main>
     </div>
   );
